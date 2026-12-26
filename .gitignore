@@ -1,0 +1,46 @@
+# Logs
+logs
+*.log
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+pnpm-debug.log*
+lerna-debug.log*
+
+# Dependencies
+node_modules
+
+# WXT & Vite Build Outputs
+.output
+.wxt
+.wxt-runner
+.webextrc
+web-ext.config.ts
+dist
+dist-ssr
+stats.html
+stats-*.json
+*.local
+
+# Environment & Secrets (Critical for API keys & WXT store publishing)
+.env
+.env.*
+!.env.example
+
+# Cache & Test Coverage
+.vite
+.cache
+coverage
+*.tsbuildinfo
+
+# Editor directories and files
+.vscode/*
+!.vscode/extensions.json
+.idea
+.DS_Store
+Thumbs.db
+*.suo
+*.ntvs*
+*.njsproj
+*.sln
+*.sw?
