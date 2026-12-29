@@ -7,5 +7,11 @@ export default defineConfig({
     name: 'ReadSync',
     description:
       'Track and sync novels, manga, manhwa, and webtoons in a single reading dashboard.',
+    permissions: ['storage'],
+    host_permissions: [
+      'https://graphql.anilist.co/*',
+      'https://api.mangadex.org/*',
+      'https://uploads.mangadex.org/*',
+    ],
   },
 });

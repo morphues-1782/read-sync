@@ -10,6 +10,15 @@ export type ReadingStatus =
   | 'Plan to read'
   | 'Completed';
 
+export type SourceEntry = {
+  seriesUrl: string;
+  chapterUrl: string;
+  host: string;
+  lastSeenChapter: number;
+  lastCheckedAt?: string;
+  status?: 'ok' | 'unreachable';
+};
+
 export type Series = {
   id: number;
   title: string;
@@ -17,10 +26,30 @@ export type Series = {
   chapter: number;
   status: ReadingStatus;
   url: string;
+  coverUrl?: string;
   seriesUrl?: string;
   seriesUrls?: string[];
   ignoredUrls?: string[];
   updatedAt?: string;
+
+  // Wave 1 (#1 Scroll position & smart completion)
+  scrollPercent?: number;
+  scrollUrl?: string;
+
+  // Wave 1 (#2 Title aliases & cross-format pairing)
+  aliases?: string[];
+  linkedSeriesId?: number;
+  linkedOffsetNote?: string;
+
+  // Wave 1 (#4 Multi-source best chapter & mirror health)
+  sources?: SourceEntry[];
+
+  // Wave 2 (#5 Catch-up & release tracking)
+  latestReleasedChapter?: number;
+  lastReleaseCheckAt?: string;
+
+  // Wave 3 (#7 Personal notes)
+  notes?: string;
 };
 
 export type HistoryAction =
@@ -97,6 +126,76 @@ export async function saveSeries(series: Series): Promise<void> {
     const transaction = db.transaction(SERIES_STORE, 'readwrite');
 
     transaction.objectStore(SERIES_STORE).put(series);
+
+    transaction.oncomplete = () => {
+      db.close();
+      resolve();
+    };
+
+    transaction.onerror = () => {
+      db.close();
+      reject(transaction.error);
+    };
+
+    transaction.onabort = () => {
+      db.close();
+      reject(transaction.error);
+    };
+  });
+}
+
+export async function saveAllSeries(seriesList: Series[]): Promise<void> {
+  if (seriesList.length === 0) return;
+  const db = await openDatabase();
+
+  return new Promise((resolve, reject) => {
+    const transaction = db.transaction(SERIES_STORE, 'readwrite');
+    const store = transaction.objectStore(SERIES_STORE);
+
+    for (const item of seriesList) {
+      store.put(item);
+    }
+
+    transaction.oncomplete = () => {
+      db.close();
+      resolve();
+    };
+
+    transaction.onerror = () => {
+      db.close();
+      reject(transaction.error);
+    };
+
+    transaction.onabort = () => {
+      db.close();
+      reject(transaction.error);
+    };
+  });
+}
+
+export async function replaceAllData(
+  seriesList: Series[],
+  historyList?: HistoryEntry[],
+): Promise<void> {
+  const db = await openDatabase();
+
+  return new Promise((resolve, reject) => {
+    const stores = historyList ? [SERIES_STORE, HISTORY_STORE] : [SERIES_STORE];
+    const transaction = db.transaction(stores, 'readwrite');
+
+    const seriesStore = transaction.objectStore(SERIES_STORE);
+    seriesStore.clear();
+    for (const item of seriesList) {
+      seriesStore.put(item);
+    }
+
+    if (historyList) {
+      const historyStore = transaction.objectStore(HISTORY_STORE);
+      historyStore.clear();
+      for (const entry of historyList) {
+        historyStore.put(entry);
+      }
+    }
 
     transaction.oncomplete = () => {
       db.close();

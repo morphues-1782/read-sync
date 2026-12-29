@@ -16,6 +16,7 @@ import {
 import {
   extractSeriesUrl,
   findSeriesMatch,
+  getBestChapterUrl,
   getSeriesHostname,
   getTrackedSeriesKeys,
   mergeCanonicalUrls,
@@ -23,10 +24,54 @@ import {
   normalizeTitle,
   type DetectedReading,
 } from '@/utils/reading';
+import { isValidCoverUrl } from '@/utils/covers';
 
 type Tab = 'library' | 'history';
+type Theme = 'dark' | 'light';
+
+const THEME_KEY = 'readsync_dashboard_theme';
+
+function PopupCover({
+  title,
+  coverUrl,
+  small = false,
+}: {
+  title: string;
+  coverUrl?: string;
+  small?: boolean;
+}) {
+  const [failed, setFailed] = useState(false);
+
+  useEffect(() => {
+    setFailed(false);
+  }, [coverUrl]);
+
+  const showImage = isValidCoverUrl(coverUrl) && !failed;
+  return (
+    <div className={small ? 'series-cover sm' : 'series-cover'}>
+      {showImage ? (
+        <img
+          src={coverUrl}
+          alt={`${title} cover`}
+          loading="lazy"
+          referrerPolicy="no-referrer"
+          onError={() => setFailed(true)}
+        />
+      ) : (
+        title.charAt(0).toUpperCase()
+      )}
+    </div>
+  );
+}
 
 function App() {
+  const [theme, setTheme] = useState<Theme>(() => {
+    try {
+      return localStorage.getItem(THEME_KEY) === 'light' ? 'light' : 'dark';
+    } catch {
+      return 'dark';
+    }
+  });
   const [series, setSeries] = useState<Series[]>([]);
   const [history, setHistory] = useState<HistoryEntry[]>([]);
   const [search, setSearch] = useState('');
@@ -107,6 +152,25 @@ function App() {
   }
 
   useEffect(() => {
+    document.documentElement.setAttribute('data-theme', theme);
+    try {
+      localStorage.setItem(THEME_KEY, theme);
+    } catch {
+      // Ignore storage errors.
+    }
+  }, [theme]);
+
+  useEffect(() => {
+    const onStorage = (event: StorageEvent) => {
+      if (event.key === THEME_KEY) {
+        setTheme(event.newValue === 'light' ? 'light' : 'dark');
+      }
+    };
+    window.addEventListener('storage', onStorage);
+    return () => window.removeEventListener('storage', onStorage);
+  }, []);
+
+  useEffect(() => {
     void detectActiveReading();
     void loadLibraryData();
 
@@ -173,6 +237,11 @@ function App() {
       chapter: Math.max(0, Number(chapter) || 0),
       status: 'Reading',
       url: trimmedUrl,
+      coverUrl:
+        detectedReading &&
+        normalizeTitle(detectedReading.title) === normalizeTitle(title)
+          ? detectedReading.coverUrl
+          : undefined,
       seriesUrl: canonical || undefined,
       seriesUrls: canonical ? [canonical] : [],
       ignoredUrls: [],
@@ -475,6 +544,7 @@ function App() {
       chapter: Math.max(0, detectedReading.chapter),
       status: 'Reading',
       url: detectedReading.url,
+      coverUrl: detectedReading.coverUrl,
       seriesUrl: canonical || undefined,
       seriesUrls: canonical ? [canonical] : [],
       ignoredUrls: [],
@@ -496,15 +566,16 @@ function App() {
     setShowForm(true);
   }
 
-  async function openDashboard() {
+  async function openDashboard(query = '') {
     const dashboardUrl = browser.runtime.getURL('/dashboard.html');
+    const targetUrl = query ? `${dashboardUrl}?${query}` : dashboardUrl;
     try {
       const existingTabs = await browser.tabs.query({});
       const match = existingTabs.find((tab) =>
         tab.url?.startsWith(dashboardUrl),
       );
       if (match?.id !== undefined) {
-        await browser.tabs.update(match.id, { active: true });
+        await browser.tabs.update(match.id, query ? { active: true, url: targetUrl } : { active: true });
         if (match.windowId !== undefined) {
           await browser.windows.update(match.windowId, { focused: true });
         }
@@ -513,7 +584,7 @@ function App() {
     } catch {
       // Fallback to creating a new tab.
     }
-    await browser.tabs.create({ url: dashboardUrl });
+    await browser.tabs.create({ url: targetUrl });
   }
 
   return (
@@ -523,28 +594,34 @@ function App() {
           <div className="brand-icon">R</div>
           <div>
             <h1>ReadSync</h1>
-            <p>Your reading, in sync.</p>
+            <p>Reading tracker</p>
           </div>
         </div>
-        <button
-          className="dashboard-button"
-          onClick={openDashboard}
-          title="Open full reading dashboard"
-        >
-          Dashboard ↗
-        </button>
-      </header>
-
-      <section className="welcome">
-        <div>
-          <p className="eyebrow">YOUR PERSONAL LIBRARY</p>
-          <h2>Keep your place.</h2>
-          <p className="welcome-copy">
-            Every story, every chapter, all in one place.
-          </p>
+        <div className="topbar-actions">
+          <button
+            className="theme-icon-btn"
+            onClick={() => setTheme((prev) => (prev === 'dark' ? 'light' : 'dark'))}
+            title={`Switch to ${theme === 'dark' ? 'light' : 'dark'} theme`}
+            aria-label="Toggle theme"
+          >
+            {theme === 'dark' ? '☀' : '☾'}
+          </button>
+          <button
+            className="dashboard-button"
+            onClick={() => void openDashboard('action=sweep')}
+            title="Scan & sync all open reading tabs"
+          >
+            Sweep
+          </button>
+          <button
+            className="dashboard-button"
+            onClick={() => void openDashboard()}
+            title="Open full reading dashboard"
+          >
+            Dashboard ↗
+          </button>
         </div>
-        <div className="book-art" aria-hidden="true">▤</div>
-      </section>
+      </header>
 
       <section className="library-section">
         {storageError && (
@@ -589,19 +666,28 @@ function App() {
 
               {detectedReading ? (
                 <div className="detected-content">
-                  <span className="detected-website">
-                    {detectedReading.website}
-                  </span>
+                  <div className="detected-row">
+                    <PopupCover
+                      title={detectedReading.title}
+                      coverUrl={detectedReading.coverUrl}
+                      small
+                    />
+                    <div className="detected-meta">
+                      <span className="detected-website">
+                        {detectedReading.website}
+                      </span>
 
-                  <h3>{detectedReading.title}</h3>
+                      <h3>{detectedReading.title}</h3>
 
-                  <p>
-                    Chapter {detectedReading.chapter}
-                    {detectedReading.chapterTitle &&
-                      detectedReading.website === 'Webnovel'
-                      ? ` · ${detectedReading.chapterTitle}`
-                      : ''}
-                  </p>
+                      <p>
+                        Chapter {detectedReading.chapter}
+                        {detectedReading.chapterTitle &&
+                          detectedReading.website === 'Webnovel'
+                          ? ` · ${detectedReading.chapterTitle}`
+                          : ''}
+                      </p>
+                    </div>
+                  </div>
 
                   {detectedMatch?.kind === 'exact-url' ? (
                     <div className="detected-status synced">
@@ -766,9 +852,7 @@ function App() {
               <div className="series-list">
                 {filteredSeries.map((item) => (
                   <article className="series-card" key={item.id}>
-                    <div className="series-cover">
-                      {item.title.charAt(0).toUpperCase()}
-                    </div>
+                    <PopupCover title={item.title} coverUrl={item.coverUrl} />
 
                     <div className="series-info">
                       <h3>{item.title}</h3>
@@ -793,6 +877,13 @@ function App() {
                       </div>
                       <p className="chapter-label">
                         Chapter {item.chapter}
+                        {typeof item.scrollPercent === 'number' &&
+                          item.scrollPercent >= 5 &&
+                          item.scrollPercent < 95 && (
+                            <span style={{ marginLeft: 5, fontWeight: 400, color: 'var(--muted-foreground)' }}>
+                              · {item.scrollPercent}%
+                            </span>
+                          )}
                       </p>
                       <div className="progress-controls">
                         <button
@@ -807,8 +898,8 @@ function App() {
                         >
                           +
                         </button>
-                        {item.url && (
-                          <a href={item.url} target="_blank" rel="noreferrer">
+                        {getBestChapterUrl(item) && (
+                          <a href={getBestChapterUrl(item)} target="_blank" rel="noreferrer">
                             Continue reading ↗
                           </a>
                         )}
@@ -888,9 +979,11 @@ function App() {
             </div>
 
             <div className="duplicate-record">
-              <div className="series-cover">
-                {duplicateMatch.title.charAt(0).toUpperCase()}
-              </div>
+              <PopupCover
+                title={duplicateMatch.title}
+                coverUrl={duplicateMatch.coverUrl}
+                small
+              />
               <div>
                 <h3>{duplicateMatch.title}</h3>
                 <p>
@@ -900,9 +993,11 @@ function App() {
             </div>
 
             <div className="duplicate-record new-record">
-              <div className="series-cover">
-                {pendingSeries.title.charAt(0).toUpperCase()}
-              </div>
+              <PopupCover
+                title={pendingSeries.title}
+                coverUrl={pendingSeries.coverUrl}
+                small
+              />
               <div>
                 <h3>{pendingSeries.title}</h3>
                 <p>

@@ -7,6 +7,16 @@ import {
   type CheckReadingResult,
   type DetectedReading,
 } from '@/utils/reading';
+import {
+  extractCoverFromDocument,
+  findAdapterByHostname,
+} from '@/utils/siteAdapters';
+import { isValidCoverUrl } from '@/utils/covers';
+import {
+  COMPLETION_THRESHOLDS,
+  DEFAULT_SETTINGS,
+  type ReadSyncSettings,
+} from '@/utils/settings';
 import type { Series } from '@/utils/storage';
 
 const HOST_ID = 'readsync-prompt-host';
@@ -15,7 +25,7 @@ const DISMISSED_KEY = 'readsync_dismissed_series';
 const BANNER_CSS = `
   :host {
     all: initial;
-    font-family: Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+    font-family: Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif;
   }
 
   *, *::before, *::after {
@@ -27,15 +37,15 @@ const BANNER_CSS = `
     right: 20px;
     bottom: 20px;
     z-index: 2147483647;
-    width: min(340px, calc(100vw - 32px));
+    width: min(344px, calc(100vw - 32px));
     padding: 15px 16px;
-    border: 1px solid #433763;
-    border-radius: 14px;
-    background: linear-gradient(155deg, rgba(31, 25, 46, 0.98), rgba(20, 18, 29, 0.98));
-    color: #eeedf5;
-    box-shadow: 0 18px 46px rgba(0, 0, 0, 0.52), 0 0 0 1px rgba(167, 139, 250, 0.12) inset;
+    border: 1px solid #27272a;
+    border-radius: 12px;
+    background: rgba(12, 12, 15, 0.96);
+    color: #fafafa;
+    box-shadow: 0 20px 50px rgba(0, 0, 0, 0.6);
     backdrop-filter: blur(12px);
-    animation: rs-slide-up 220ms cubic-bezier(0.22, 1, 0.36, 1);
+    animation: rs-slide-up 200ms cubic-bezier(0.22, 1, 0.36, 1);
   }
 
   .rs-banner.rs-toast {
@@ -45,7 +55,7 @@ const BANNER_CSS = `
   @keyframes rs-slide-up {
     from {
       opacity: 0;
-      transform: translateY(14px) scale(0.98);
+      transform: translateY(12px) scale(0.98);
     }
     to {
       opacity: 1;
@@ -74,19 +84,19 @@ const BANNER_CSS = `
     flex-shrink: 0;
     display: grid;
     place-items: center;
-    border-radius: 7px;
-    background: linear-gradient(140deg, #a78bfa, #7253c7);
-    color: #fff;
+    border-radius: 6px;
+    background: #fafafa;
+    color: #18181b;
     font-size: 12px;
-    font-weight: 800;
+    font-weight: 700;
   }
 
   .rs-eyebrow {
-    font-size: 10px;
-    font-weight: 700;
-    letter-spacing: 0.7px;
+    font-size: 10.5px;
+    font-weight: 600;
+    letter-spacing: 0.4px;
     text-transform: uppercase;
-    color: #b79cf8;
+    color: #a1a1aa;
     white-space: nowrap;
     overflow: hidden;
     text-overflow: ellipsis;
@@ -99,7 +109,7 @@ const BANNER_CSS = `
     border: 0;
     border-radius: 6px;
     background: transparent;
-    color: #8f8ba1;
+    color: #a1a1aa;
     font-size: 17px;
     line-height: 1;
     cursor: pointer;
@@ -108,31 +118,31 @@ const BANNER_CSS = `
   }
 
   .rs-close:hover {
-    background: rgba(255, 255, 255, 0.08);
-    color: #fff;
+    background: #27272a;
+    color: #fafafa;
   }
 
   .rs-title {
-    margin: 0 0 4px;
+    margin: 0 0 3px;
     font-size: 13px;
-    font-weight: 700;
+    font-weight: 600;
     line-height: 1.35;
-    color: #f3f1fa;
+    color: #fafafa;
     overflow-wrap: anywhere;
   }
 
   .rs-chapter {
     margin: 0;
     font-size: 12px;
-    color: #cfc1f5;
-    font-weight: 600;
+    color: #a1a1aa;
+    font-weight: 500;
   }
 
   .rs-note {
-    margin: 8px 0 0;
-    font-size: 11px;
+    margin: 9px 0 0;
+    font-size: 11.5px;
     line-height: 1.45;
-    color: #a49eb5;
+    color: #a1a1aa;
   }
 
   .rs-compare {
@@ -140,72 +150,72 @@ const BANNER_CSS = `
     align-items: center;
     gap: 8px;
     margin-top: 8px;
-    padding: 8px 10px;
-    border: 1px solid #39324d;
-    border-radius: 8px;
-    background: rgba(17, 15, 25, 0.7);
-    font-size: 11px;
-    color: #c8c2d8;
+    padding: 7px 10px;
+    border: 1px solid #27272a;
+    border-radius: 7px;
+    background: #18181b;
+    font-size: 11.5px;
+    color: #a1a1aa;
   }
 
   .rs-compare strong {
-    color: #f2eefc;
+    color: #fafafa;
   }
 
   .rs-actions {
     display: flex;
     flex-wrap: wrap;
-    gap: 8px;
-    margin-top: 13px;
+    gap: 6px;
+    margin-top: 12px;
   }
 
   .rs-btn {
     flex: 1 1 auto;
-    min-height: 32px;
-    padding: 7px 12px;
-    border-radius: 8px;
+    min-height: 30px;
+    padding: 0 11px;
+    border-radius: 6px;
     border: 1px solid transparent;
     font: inherit;
-    font-size: 11px;
-    font-weight: 650;
+    font-size: 11.5px;
+    font-weight: 500;
     cursor: pointer;
-    transition: background 140ms ease, border-color 140ms ease, opacity 140ms ease;
+    transition: background 120ms ease, border-color 120ms ease, opacity 120ms ease;
   }
 
   .rs-btn:disabled {
-    opacity: 0.55;
+    opacity: 0.5;
     cursor: wait;
   }
 
   .rs-btn-primary {
-    background: #8b6bd6;
-    color: #fff;
+    background: #fafafa;
+    color: #18181b;
   }
 
   .rs-btn-primary:hover:not(:disabled) {
-    background: #9f81ea;
+    opacity: 0.9;
   }
 
   .rs-btn-secondary {
-    background: #2b243f;
-    border-color: #4b3f69;
-    color: #e1d7fa;
+    background: #18181b;
+    border-color: #27272a;
+    color: #fafafa;
   }
 
   .rs-btn-secondary:hover:not(:disabled) {
-    background: #382f52;
+    background: #27272a;
   }
 
   .rs-btn-ghost {
     flex: 0 0 auto;
     background: transparent;
-    border-color: #3a344c;
-    color: #aba5bd;
+    border-color: #27272a;
+    color: #a1a1aa;
   }
 
   .rs-btn-ghost:hover:not(:disabled) {
-    background: rgba(255, 255, 255, 0.06);
-    color: #fff;
+    background: #27272a;
+    color: #fafafa;
   }
 
   .rs-separate-box {
@@ -214,32 +224,33 @@ const BANNER_CSS = `
     gap: 7px;
     margin-top: 10px;
     padding-top: 10px;
-    border-top: 1px solid #352e47;
+    border-top: 1px solid #27272a;
   }
 
   .rs-input {
     width: 100%;
-    padding: 8px 10px;
-    border: 1px solid #49405f;
-    border-radius: 7px;
-    background: #12111b;
-    color: #f3f1fa;
+    height: 32px;
+    padding: 0 10px;
+    border: 1px solid #27272a;
+    border-radius: 6px;
+    background: #09090b;
+    color: #fafafa;
     font: inherit;
-    font-size: 11px;
+    font-size: 11.5px;
     outline: none;
   }
 
   .rs-input:focus {
-    border-color: #9e7ff0;
+    border-color: #d4d4d8;
   }
 
   .rs-error {
     margin: 8px 0 0;
     padding: 7px 9px;
-    border-radius: 7px;
-    border: 1px solid #75404a;
-    background: #351f27;
-    color: #ffabb7;
+    border-radius: 6px;
+    border: 1px solid rgba(239, 68, 68, 0.4);
+    background: rgba(239, 68, 68, 0.14);
+    color: #fca5a5;
     font-size: 11px;
   }
 
@@ -271,7 +282,29 @@ const BANNER_CSS = `
 
   .rs-toast-text .rs-chapter {
     font-size: 11px;
-    color: #b79cf8;
+    color: #3b82f6;
+  }
+
+  .rs-reading-row {
+    display: flex;
+    align-items: flex-start;
+    gap: 10px;
+  }
+
+  .rs-cover {
+    width: 38px;
+    height: 54px;
+    flex-shrink: 0;
+    border-radius: 5px;
+    border: 1px solid #27272a;
+    object-fit: cover;
+    display: block;
+    background: #18181b;
+  }
+
+  .rs-reading-meta {
+    flex: 1;
+    min-width: 0;
   }
 `;
 
@@ -304,70 +337,66 @@ function isSeriesDismissed(seriesUrl: string): boolean {
 }
 
 function detectReading(): DetectedReading | null {
-  const url = window.location.href;
-  const hostname = window.location.hostname;
-
-  // ASURA SCANS DETECTOR
-  if (hostname.includes('asurascans.com')) {
-    const match = window.location.pathname.match(/\/chapter\/(\d+)/i);
-    if (!match?.[1]) return null;
-
-    const chapter = Number(match[1]);
-    const isNovel = window.location.pathname.toLowerCase().includes('/novels/');
-
-    let title = document.title
-      .replace(/\s+Chapter\s+\d+.*$/i, '')
-      .replace(/\s+-\s+Read Online.*$/i, '')
-      .replace(/\s+-\s+Asura\s*Scans.*$/i, '')
-      .trim();
-
-    if (!title) {
-      title = 'Unknown title';
-    }
-
-    return {
-      website: 'Asura Scans',
-      title,
-      chapter,
-      chapterTitle: `Chapter ${chapter}`,
-      url,
-      seriesUrl: extractSeriesUrl(url),
-      suggestedType: isNovel ? 'Novel' : 'Manhwa',
-    };
+  let parsed: URL;
+  try {
+    parsed = new URL(window.location.href);
+  } catch {
+    return null;
   }
 
-  // WEBNOVEL DETECTOR
-  if (hostname.includes('webnovel.com')) {
-    const heading = document.querySelector('h1')?.textContent?.trim() || '';
-    const chapterMatch = heading.match(/Chapter\s+(\d+)\s*:?\s*(.*)/i);
-    if (!chapterMatch?.[1]) return null;
+  const adapter = findAdapterByHostname(parsed.hostname);
+  if (!adapter) return null;
 
-    const chapter = Number(chapterMatch[1]);
-    const chapterTitle = chapterMatch[2]?.trim() ?? '';
+  const detected = adapter.detect(document, parsed);
+  if (!detected) return null;
 
-    const titleMatch = document.title.match(/^(.*?)\s+Chapter\s+\d+/i);
-    const title = titleMatch?.[1]?.trim() || 'Unknown title';
+  const coverUrl =
+    detected.coverUrl ??
+    extractCoverFromDocument(document, parsed.href, adapter.coverSelectors);
 
-    return {
-      website: 'Webnovel',
-      title,
-      chapter,
-      chapterTitle,
-      url,
-      seriesUrl: extractSeriesUrl(url),
-      suggestedType: 'Novel',
-    };
-  }
-
-  return null;
+  return {
+    website: adapter.name,
+    title: detected.title,
+    chapter: detected.chapter,
+    chapterTitle: detected.chapterTitle,
+    url: parsed.href,
+    seriesUrl: detected.seriesUrl || extractSeriesUrl(parsed.href),
+    suggestedType: detected.suggestedType ?? adapter.defaultType,
+    coverUrl,
+  };
 }
 
 export default defineContentScript({
+  // Static match patterns required by WXT at build time (mirrors utils/siteAdapters.ts)
   matches: [
+    'https://asurascans.com/*',
+    'https://www.asurascans.com/*',
+    'https://asuracomic.net/*',
+    'https://www.asuracomic.net/*',
+    'https://mangadex.org/chapter/*',
+    'https://www.webtoons.com/*',
+    'https://tapas.io/episode/*',
+    'https://mangaplus.shueisha.co.jp/viewer/*',
+    'https://bato.to/*',
+    'https://dto.to/*',
+    'https://mto.to/*',
+    'https://comick.io/comic/*',
+    'https://flamecomics.xyz/series/*',
+    'https://flamecomics.me/series/*',
+    'https://flamecomics.com/series/*',
+    'https://reaperscans.com/series/*',
+    'https://chapmanganato.to/*',
+    'https://manganato.com/*',
+    'https://mangakakalot.com/chapter/*',
     'https://www.webnovel.com/book/*',
-    'https://asurascans.com/comics/*',
-    'https://www.asurascans.com/comics/*',
-    'https://www.asurascans.com/novels/*',
+    'https://www.royalroad.com/fiction/*',
+    'https://www.wuxiaworld.com/novel/*',
+    'https://www.scribblehub.com/read/*',
+    'https://novelbin.com/b/*',
+    'https://novelbin.me/b/*',
+    'https://freewebnovel.com/*',
+    'https://www.lightnovelworld.co/novel/*',
+    'https://www.novelpub.com/novel/*',
   ],
 
   main() {
@@ -418,7 +447,12 @@ export default defineContentScript({
       return el;
     }
 
-    function showToast(title: string, detail: string, durationMs = 4000) {
+    function showToast(
+      title: string,
+      detail: string,
+      durationMs = 4000,
+      action?: { label: string; onClick: () => void },
+    ) {
       const shadow = mountShadow();
       const card = createEl('div', 'rs-banner rs-toast');
       card.setAttribute('role', 'status');
@@ -434,12 +468,31 @@ export default defineContentScript({
       );
       body.append(logo, text);
 
+      const right = createEl('div');
+      right.style.display = 'flex';
+      right.style.alignItems = 'center';
+      right.style.gap = '6px';
+
+      if (action) {
+        const actionBtn = createEl('button', 'rs-btn rs-btn-secondary', action.label);
+        actionBtn.type = 'button';
+        actionBtn.style.minHeight = '24px';
+        actionBtn.style.padding = '0 8px';
+        actionBtn.style.flex = '0 0 auto';
+        actionBtn.addEventListener('click', () => {
+          action.onClick();
+          removePrompt();
+        });
+        right.appendChild(actionBtn);
+      }
+
       const close = createEl('button', 'rs-close', '×');
       close.type = 'button';
       close.setAttribute('aria-label', 'Close ReadSync notice');
       close.addEventListener('click', removePrompt);
+      right.appendChild(close);
 
-      row.append(body, close);
+      row.append(body, right);
       card.appendChild(row);
       shadow.appendChild(card);
 
@@ -526,10 +579,27 @@ export default defineContentScript({
       });
 
       actions.append(addBtn, dismissBtn);
-      card.append(
-        header,
+
+      const readingRow = createEl('div', 'rs-reading-row');
+      if (isValidCoverUrl(reading.coverUrl)) {
+        const img = document.createElement('img');
+        img.className = 'rs-cover';
+        img.src = reading.coverUrl;
+        img.alt = '';
+        img.referrerPolicy = 'no-referrer';
+        img.addEventListener('error', () => img.remove());
+        readingRow.appendChild(img);
+      }
+      const readingMeta = createEl('div', 'rs-reading-meta');
+      readingMeta.append(
         createEl('h3', 'rs-title', reading.title),
         createEl('p', 'rs-chapter', chapterText),
+      );
+      readingRow.appendChild(readingMeta);
+
+      card.append(
+        header,
+        readingRow,
         note,
         errorBox,
         actions,
@@ -537,17 +607,28 @@ export default defineContentScript({
       shadow.appendChild(card);
     }
 
-    function showReplacePrompt(reading: DetectedReading, match: Series) {
+    function showReplacePrompt(
+      reading: DetectedReading,
+      match: Series,
+      matchReason?: 'alias' | 'fuzzy' | 'title',
+    ) {
       const shadow = mountShadow();
       const card = createEl('div', 'rs-banner');
       card.setAttribute('role', 'dialog');
       card.setAttribute('aria-label', 'ReadSync duplicate match prompt');
 
+      const eyebrowText =
+        matchReason === 'alias'
+          ? 'ReadSync • Alias Match'
+          : matchReason === 'fuzzy'
+            ? 'ReadSync • Similar Title'
+            : 'ReadSync • Existing Match';
+
       const header = createEl('div', 'rs-header');
       const brand = createEl('div', 'rs-brand');
       brand.append(
         createEl('div', 'rs-logo', 'R'),
-        createEl('span', 'rs-eyebrow', 'ReadSync • Existing Match'),
+        createEl('span', 'rs-eyebrow', eyebrowText),
       );
 
       const close = createEl('button', 'rs-close', '×');
@@ -741,18 +822,242 @@ export default defineContentScript({
       shadow.appendChild(card);
     }
 
+    // Smart completion & scroll tracking state
+    let activeSettings: ReadSyncSettings = DEFAULT_SETTINGS;
+    let activeReading: DetectedReading | null = null;
+    let pendingCommitReading: DetectedReading | null = null;
+    let hasCommittedCurrent = false;
+    let resumedUrlSignature = '';
+    let dwellTimer: number | null = null;
+    let scrollSaveTimer: number | null = null;
+
+    function getScrollPercent(): number {
+      const docEl = document.documentElement;
+      const scrollTop = window.scrollY || docEl.scrollTop || 0;
+      const scrollable = Math.max(0, docEl.scrollHeight - window.innerHeight);
+      if (scrollable <= 120) return 100;
+      return Math.max(0, Math.min(100, Math.round((scrollTop / scrollable) * 100)));
+    }
+
+    function clearDwellTimer() {
+      if (dwellTimer !== null) {
+        window.clearTimeout(dwellTimer);
+        dwellTimer = null;
+      }
+    }
+
+    function clearScrollSaveTimer() {
+      if (scrollSaveTimer !== null) {
+        window.clearTimeout(scrollSaveTimer);
+        scrollSaveTimer = null;
+      }
+    }
+
+    async function loadSettings(): Promise<ReadSyncSettings> {
+      try {
+        const result = (await browser.runtime.sendMessage({
+          type: 'READSYNC_GET_SETTINGS',
+        })) as ReadSyncSettings | undefined;
+        if (result) activeSettings = result;
+      } catch {
+        // Fallback to defaults.
+      }
+      return activeSettings;
+    }
+
+    function maybeResumeScroll(reading: DetectedReading, percent: number | undefined) {
+      if (!activeSettings.resumeScroll || !percent || percent < 5 || percent >= 95) {
+        return;
+      }
+      const sig = `${reading.url}|${reading.chapter}`;
+      if (resumedUrlSignature === sig) return;
+      resumedUrlSignature = sig;
+
+      window.setTimeout(() => {
+        const docEl = document.documentElement;
+        const scrollable = Math.max(0, docEl.scrollHeight - window.innerHeight);
+        if (scrollable > 200) {
+          const targetY = Math.round((percent / 100) * scrollable);
+          window.scrollTo({ top: targetY, behavior: 'smooth' });
+          showToast(
+            `Resumed Ch ${reading.chapter}`,
+            `At ${percent}% of chapter`,
+            5500,
+            {
+              label: 'Top',
+              onClick: () => window.scrollTo({ top: 0, behavior: 'smooth' }),
+            },
+          );
+        }
+      }, 650);
+    }
+
+    async function commitPendingChapter() {
+      if (!pendingCommitReading || hasCommittedCurrent) return;
+      if (activeSettings.skipBackgroundTabs && document.visibilityState !== 'visible') {
+        return;
+      }
+      hasCommittedCurrent = true;
+      clearDwellTimer();
+
+      const readingToCommit = pendingCommitReading;
+      pendingCommitReading = null;
+
+      try {
+        const result = (await browser.runtime.sendMessage({
+          type: 'READSYNC_CHECK_READING',
+          reading: readingToCommit,
+          reason: 'commit',
+        })) as CheckReadingResult | null;
+
+        if (result?.status === 'auto-updated') {
+          showToast(
+            `Synced ${result.series.title}`,
+            `Ch ${result.previousChapter} → Ch ${result.series.chapter}`,
+            3800,
+          );
+        }
+      } catch (err) {
+        hasCommittedCurrent = false;
+        console.error('ReadSync commit failed:', err);
+      }
+    }
+
+    function armSmartCompletion(reading: DetectedReading) {
+      pendingCommitReading = reading;
+      hasCommittedCurrent = false;
+      clearDwellTimer();
+
+      const threshold = COMPLETION_THRESHOLDS[activeSettings.completionPreset];
+      if (threshold.dwellMs <= 0 && threshold.scrollPercent <= 0) {
+        void commitPendingChapter();
+        return;
+      }
+
+      if (getScrollPercent() >= threshold.scrollPercent && document.visibilityState === 'visible') {
+        void commitPendingChapter();
+        return;
+      }
+
+      const startTimer = () => {
+        clearDwellTimer();
+        if (hasCommittedCurrent || !pendingCommitReading) return;
+        if (activeSettings.skipBackgroundTabs && document.visibilityState !== 'visible') {
+          return;
+        }
+        dwellTimer = window.setTimeout(() => {
+          void commitPendingChapter();
+        }, threshold.dwellMs);
+      };
+
+      startTimer();
+    }
+
+    function saveScrollPositionNow() {
+      if (!activeReading || document.visibilityState !== 'visible') return;
+      const pct = getScrollPercent();
+      browser.runtime
+        .sendMessage({
+          type: 'READSYNC_UPDATE_SCROLL',
+          reading: activeReading,
+          scrollPercent: pct,
+        })
+        .catch(() => {});
+    }
+
+    function handleScrollActivity() {
+      if (pendingCommitReading && !hasCommittedCurrent) {
+        const threshold = COMPLETION_THRESHOLDS[activeSettings.completionPreset];
+        if (
+          getScrollPercent() >= threshold.scrollPercent &&
+          (!activeSettings.skipBackgroundTabs || document.visibilityState === 'visible')
+        ) {
+          void commitPendingChapter();
+        }
+      }
+
+      if (!activeReading) return;
+      clearScrollSaveTimer();
+      scrollSaveTimer = window.setTimeout(() => {
+        saveScrollPositionNow();
+      }, 2200);
+    }
+
+    window.addEventListener('scroll', handleScrollActivity, { passive: true });
+    document.addEventListener('visibilitychange', () => {
+      if (document.visibilityState === 'hidden') {
+        saveScrollPositionNow();
+        clearDwellTimer();
+      } else if (pendingCommitReading && !hasCommittedCurrent) {
+        armSmartCompletion(pendingCommitReading);
+      }
+    });
+    window.addEventListener('pagehide', () => {
+      if (!activeReading) return;
+      const pct = getScrollPercent();
+      browser.runtime
+        .sendMessage({
+          type: 'READSYNC_UPDATE_SCROLL',
+          reading: activeReading,
+          scrollPercent: pct,
+        })
+        .catch(() => {});
+    });
+
+    async function resolveCurrentReading(): Promise<DetectedReading | null> {
+      const domReading = detectReading();
+      if (domReading && domReading.title !== 'Unknown title') {
+        return domReading;
+      }
+
+      // Fallback for MangaDex (/chapter/<uuid>) where chapter # is not in URL
+      const mdMatch = window.location.pathname.match(/^\/chapter\/([0-9a-f-]+)/i);
+      if (window.location.hostname.includes('mangadex.org') && mdMatch?.[1]) {
+        try {
+          const apiReading = (await browser.runtime.sendMessage({
+            type: 'READSYNC_RESOLVE_MANGADEX_CHAPTER',
+            chapterId: mdMatch[1],
+          })) as DetectedReading | null;
+
+          if (apiReading) {
+            return {
+              ...apiReading,
+              url: window.location.href,
+              coverUrl: apiReading.coverUrl ?? domReading?.coverUrl,
+            };
+          }
+        } catch {
+          // Fall through to DOM reading if API fails.
+        }
+      }
+
+      return domReading;
+    }
+
     async function runDetection(force = false) {
-      const reading = detectReading();
+      const reading = await resolveCurrentReading();
       if (!reading) return;
 
       const signature = `${reading.url}|${reading.chapter}`;
       if (!force && signature === lastCheckedSignature) return;
       lastCheckedSignature = signature;
+      activeReading = reading;
+      pendingCommitReading = null;
+      hasCommittedCurrent = false;
+      clearDwellTimer();
+
+      await loadSettings();
+
+      const threshold = COMPLETION_THRESHOLDS[activeSettings.completionPreset];
+      const isInstant = threshold.dwellMs <= 0 && threshold.scrollPercent <= 0;
+      const isHidden = activeSettings.skipBackgroundTabs && document.visibilityState !== 'visible';
+      const initialReason = isInstant && !isHidden ? 'commit' : 'preview';
 
       try {
         const result = (await browser.runtime.sendMessage({
           type: 'READSYNC_CHECK_READING',
           reading,
+          reason: initialReason,
         })) as CheckReadingResult | null;
 
         if (!result) return;
@@ -766,6 +1071,25 @@ export default defineContentScript({
           return;
         }
 
+        if (result.status === 'pending-threshold') {
+          if (hasOpenDialog()) removePrompt();
+          armSmartCompletion(reading);
+          if (threshold.dwellMs > 0 && document.visibilityState === 'visible') {
+            showToast(
+              `${reading.title} · Ch ${reading.chapter}`,
+              `Syncs at ${threshold.scrollPercent}% scroll or ${Math.round(threshold.dwellMs / 1000)}s`,
+              6000,
+              {
+                label: 'Sync now',
+                onClick: () => {
+                  void commitPendingChapter();
+                },
+              },
+            );
+          }
+          return;
+        }
+
         if (
           result.status === 'already-synced' ||
           result.status === 'behind-saved' ||
@@ -773,6 +1097,9 @@ export default defineContentScript({
         ) {
           if (hasOpenDialog()) {
             removePrompt();
+          }
+          if (result.status !== 'ignored-url') {
+            maybeResumeScroll(reading, result.resumeScrollPercent);
           }
           return;
         }
@@ -782,7 +1109,7 @@ export default defineContentScript({
         }
 
         if (result.status === 'needs-replace') {
-          showReplacePrompt(reading, result.match);
+          showReplacePrompt(reading, result.match, result.matchReason);
           return;
         }
 
@@ -846,7 +1173,10 @@ export default defineContentScript({
     // Keep popup manual inspection working and close dialogs when popup updates DB
     browser.runtime.onMessage.addListener((message, _sender, sendResponse) => {
       if (message?.type === 'READSYNC_GET_READING') {
-        sendResponse(detectReading());
+        resolveCurrentReading()
+          .then(sendResponse)
+          .catch(() => sendResponse(detectReading()));
+        return true;
       } else if (message?.type === 'READSYNC_LIBRARY_UPDATED') {
         if (hasOpenDialog()) {
           removePrompt();
@@ -854,6 +1184,7 @@ export default defineContentScript({
           void runDetection(true);
         }
       }
+      return false;
     });
   },
 });
